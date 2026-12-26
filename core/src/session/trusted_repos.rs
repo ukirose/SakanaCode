@@ -235,7 +235,7 @@ mod tests {
         std::fs::write(dir.path().join("packages/AGENTS.md"), "first").unwrap();
         assert_eq!(repo_signature(&cwd), None);
 
-        std::fs::create_dir(dir.path().join("packages/.git")).unwrap();
+        std::fs::create_dir_all(dir.path().join("packages/.git")).unwrap();
         let first = repo_signature(&cwd).unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), "still outside").unwrap();
         assert_eq!(repo_signature(&cwd).unwrap(), first);

@@ -471,7 +471,7 @@ mod tests {
         let app = repo.join("vendor/lib/app");
         std::fs::create_dir_all(&app).unwrap();
         assert_eq!(project_root(&app), None);
-        std::fs::create_dir(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
         assert_eq!(project_root(&app), Some(repo.as_path()));
         assert_eq!(project_root(&repo), Some(repo.as_path()));
 
@@ -486,7 +486,7 @@ mod tests {
     fn a_symlinked_directory_does_not_belong_to_the_project_around_the_link() {
         let (_dir, base) = canonical_tempdir();
         std::fs::create_dir_all(base.join("repo/.git")).unwrap();
-        std::fs::create_dir(base.join("other")).unwrap();
+        std::fs::create_dir_all(base.join("other")).unwrap();
         let link = base.join("repo/link");
         std::os::unix::fs::symlink(base.join("other"), &link).unwrap();
         assert_eq!(project_root(&link), None);

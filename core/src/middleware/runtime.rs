@@ -1007,7 +1007,7 @@ mod tests {
             .unwrap()
             .join("packages/app");
         std::fs::create_dir_all(&app).unwrap();
-        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
         std::fs::write(repo.path().join("AGENTS.md"), "root rule").unwrap();
         std::fs::write(repo.path().join("packages/AGENTS.md"), "packages rule").unwrap();
         std::fs::write(app.join("AGENTS.md"), "app rule").unwrap();
@@ -1026,7 +1026,7 @@ mod tests {
     async fn parent_instructions_stay_out_without_a_repository() {
         let parent = tempfile::tempdir().unwrap();
         let cwd = parent.path().join("cwd");
-        std::fs::create_dir(&cwd).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
         std::fs::write(parent.path().join("AGENTS.md"), "parent rule").unwrap();
         std::fs::write(cwd.join("AGENTS.md"), "cwd rule").unwrap();
 
@@ -1044,7 +1044,7 @@ mod tests {
             .unwrap()
             .join("packages/app");
         std::fs::create_dir_all(&app).unwrap();
-        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
         let large = |letter: &str, kib: usize| letter.repeat(kib * 1024);
         // Too large alone, too large together with the next one, and fitting.
         std::fs::write(repo.path().join("AGENTS.md"), large("x", 300)).unwrap();

@@ -676,15 +676,15 @@ message = "hello"
         let dir = tempfile::tempdir().unwrap();
         let repo = std::fs::canonicalize(dir.path()).unwrap();
         let cwd = repo.join("app");
-        std::fs::create_dir(&cwd).unwrap();
-        std::fs::create_dir(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
         let shared = [cwd.clone()];
         let mut links = WasmLinkConfig {
             wasi: true,
             ..WasmLinkConfig::default()
         };
 
-        assert_eq!(module_roots(&links, &shared, &cwd), [cwd.clone()]);
+        assert_eq!(module_roots(&links, &shared, &cwd), shared);
         links.wasi_project_root = true;
         assert_eq!(module_roots(&links, &shared, &cwd), [cwd.clone(), repo]);
     }
