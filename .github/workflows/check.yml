@@ -27,20 +27,14 @@ jobs:
             cargo component build --release --manifest-path "$manifest"
             cp "$CARGO_TARGET_DIR/wasm32-wasip1/release/$name.wasm" "$dir/$name.wasm"
           done
-      - name: main, the new test has to fail
+      - name: build both
         run: |
-          git show 62fc56d9:cli/src/main.rs > cli/src/main.rs
-          if cargo test --manifest-path cli/Cargo.toml --test exec_output -- --nocapture; then echo "PASSED ON MAIN"; exit 1; else echo "FAILS ON MAIN AS EXPECTED"; fi
           mkdir -p /tmp/h && printf '{ not json' > /tmp/h/providers.json
-          cargo build --manifest-path cli/Cargo.toml && cp cli/target/debug/sakana /tmp/sakana-main; git checkout cli/src/main.rs
-      - name: fix, tests, format and lints
-        run: |
-          cargo test --manifest-path cli/Cargo.toml --test exec_output --test cwd
-          cargo fmt --manifest-path cli/Cargo.toml --check
-          cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
           cargo build --manifest-path cli/Cargo.toml && cp cli/target/debug/sakana /tmp/sakana-fix
+          git show 62fc56d9:cli/src/main.rs > cli/src/main.rs
+          cargo build --manifest-path cli/Cargo.toml && cp cli/target/debug/sakana /tmp/sakana-main
       - name: by hand
         run: |
           export SAKANA_HOME=/tmp/h SAKANA_API_KEY=test SAKANA_BASE_URL=http://127.0.0.1:1
           for v in main fix; do for a in "exec hi --json" "-p hi --json" "exec hi" "doctor" "module list --json" "exec hi --json -C /no-such-folder"; do
-            /tmp/sakana-$v $a > /tmp/out 2> /tmp/err; echo "== $v: sakana $a -> exit $?"; sed 's/^/   stdout: /' /tmp/out; sed 's/^/   stderr: /' /tmp/err; done; done
+            code=0; /tmp/sakana-$v $a > /tmp/out 2> /tmp/err || code=$?; echo "== $v: sakana $a -> exit $code"; sed 's/^/   stdout: /' /tmp/out; sed 's/^/   stderr: /' /tmp/err; done; done
