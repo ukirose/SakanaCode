@@ -88,6 +88,14 @@ fn handle_inner(event_json: &str) -> String {
             .map(|dir| format!("{dir}/{AGENTS_FILE}"))
             .filter_map(|path| {
                 // A missing file (or no read access) is the common, non-error case.
+                let size = std::fs::metadata(&path).ok()?.len();
+                if size > event.limits.max_output_bytes {
+                    host::log(
+                        "warn",
+                        &format!("agents_md_loader: skipping {path}: over the module output limit"),
+                    );
+                    return None;
+                }
                 let content = std::fs::read_to_string(&path).ok()?;
                 let content = content.trim();
                 (!content.is_empty()).then(|| (path, content.to_owned()))

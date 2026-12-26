@@ -33,11 +33,10 @@ use crate::agent::UiKind;
 use crate::client::message::Message;
 use crate::client::protocol::{ToolCall, ToolSpec};
 use crate::client::LlmClient;
-use crate::pathutils::project_root;
 use crate::project_config::MiddlewareActivation;
 use crate::tools::media::ToolOutputImage;
 use crate::tools::ToolCapability;
-use crate::wasm_runtime::{best_effort_name, WasmLinkConfig, WasmManifest};
+use crate::wasm_runtime::{best_effort_name, WasmManifest};
 
 /// Get the per-session sidecar that holds the latest middleware states.
 fn state_file_path(cwd: &Path, session_id: &str) -> PathBuf {
@@ -121,40 +120,10 @@ impl Drop for StateLease<'_> {
     }
 }
 
-/// Directories that middleware modules may read.
-#[derive(Clone, Debug)]
-pub struct MiddlewareRoots {
-    /// The working directory and the user-level folders, for every module.
-    shared: Vec<PathBuf>,
-    /// The Git checkout around the working directory, for modules that declare
-    /// `links.wasi_project_root`.
-    project: Option<PathBuf>,
-}
-
-impl MiddlewareRoots {
-    fn new(cwd: &Path) -> Self {
-        let mut shared = vec![cwd.to_owned()];
-        if let Some(home) = middleware_home_dir() {
-            shared.push(home.join(".sakana"));
-            shared.push(home.join(".agents"));
-        }
-        Self {
-            shared,
-            project: project_root(cwd).map(Path::to_owned),
-        }
-    }
-
-    /// List the directories a module with these `links` may read.
-    pub(super) fn for_links(&self, links: &WasmLinkConfig) -> Vec<PathBuf> {
-        let project = self.project.iter().filter(|_| links.wasi_project_root);
-        self.shared.iter().chain(project).cloned().collect()
-    }
-}
-
 /// Host facts included in every middleware invocation for one turn.
 pub struct MiddlewareTurnContext<'a> {
     pub client: Cow<'a, LlmClient>,
-    pub roots: Cow<'a, MiddlewareRoots>,
+    pub roots: Cow<'a, [PathBuf]>,
     pub session_id: &'a str,
     pub turn_id: &'a str,
     pub cwd: &'a Path,
@@ -169,7 +138,7 @@ pub struct MiddlewareTurnContext<'a> {
 pub struct MiddlewareHost {
     enabled: bool,
     activation: BTreeMap<String, bool>,
-    roots: MiddlewareRoots,
+    roots: Vec<PathBuf>,
     state: Mutex<MiddlewareState>,
     /// Scoped like `state`: sub-agents share both.
     compactions: AtomicU64,
@@ -194,10 +163,15 @@ impl MiddlewareHost {
         cwd: &Path,
         config: &MiddlewareActivation,
     ) -> Self {
+        let mut roots = vec![cwd.to_owned()];
+        if let Some(home) = middleware_home_dir() {
+            roots.push(home.join(".sakana"));
+            roots.push(home.join(".agents"));
+        }
         Self {
             enabled: config.enabled,
             activation: config.module_activation_flags.clone(),
-            roots: MiddlewareRoots::new(cwd),
+            roots,
             state: Mutex::new(BTreeMap::new()),
             compactions: AtomicU64::new(0),
             invoke_lock: tokio::sync::Mutex::new(()),
@@ -633,7 +607,7 @@ impl MiddlewareHost {
             .collect()
     }
 
-    pub(crate) const fn roots(&self) -> &MiddlewareRoots {
+    pub(crate) fn roots(&self) -> &[PathBuf] {
         &self.roots
     }
 
@@ -1029,7 +1003,9 @@ mod tests {
     #[tokio::test]
     async fn a_session_in_a_subdirectory_gets_the_instructions_of_the_repository() {
         let repo = tempfile::tempdir().unwrap();
-        let app = repo.path().join("packages/app");
+        let app = std::fs::canonicalize(repo.path())
+            .unwrap()
+            .join("packages/app");
         std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir(repo.path().join(".git")).unwrap();
         std::fs::write(repo.path().join("AGENTS.md"), "root rule").unwrap();
@@ -1059,37 +1035,26 @@ mod tests {
         assert!(!prompt.contains("parent rule"), "{prompt}");
     }
 
-    /// Instructions beyond the module's output limit must not push out those
-    /// of the working directory.
+    /// The host drops a response over the module's output limit as a whole, so
+    /// large files of parent directories must not push out the nearest one.
     #[tokio::test]
     async fn oversized_parent_instructions_leave_the_nearest_ones() {
         let repo = tempfile::tempdir().unwrap();
-        let app = repo.path().join("app");
-        std::fs::create_dir(&app).unwrap();
+        let app = std::fs::canonicalize(repo.path())
+            .unwrap()
+            .join("packages/app");
+        std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir(repo.path().join(".git")).unwrap();
-        std::fs::write(repo.path().join("AGENTS.md"), "x".repeat(300 * 1024)).unwrap();
-        std::fs::write(app.join("AGENTS.md"), "app rule").unwrap();
+        let large = |letter: &str, kib: usize| letter.repeat(kib * 1024);
+        // Too large alone, too large together with the next one, and fitting.
+        std::fs::write(repo.path().join("AGENTS.md"), large("x", 300)).unwrap();
+        std::fs::write(repo.path().join("packages/AGENTS.md"), large("y", 200)).unwrap();
+        std::fs::write(app.join("AGENTS.md"), large("z", 100)).unwrap();
 
         let prompt = system_prompt_in(&app).await;
-        assert!(prompt.contains("app rule"));
+        assert!(prompt.contains("zzz"));
         assert!(!prompt.contains("xxx"));
-    }
-
-    #[test]
-    fn only_a_module_that_asks_may_read_the_whole_repository() {
-        let repo = tempfile::tempdir().unwrap();
-        let cwd = repo.path().join("app");
-        std::fs::create_dir(&cwd).unwrap();
-        std::fs::create_dir(repo.path().join(".git")).unwrap();
-        let roots = MiddlewareRoots::new(&cwd);
-        let mut links = WasmLinkConfig {
-            wasi: true,
-            ..WasmLinkConfig::default()
-        };
-
-        assert_eq!(roots.for_links(&links), [cwd.clone()]);
-        links.wasi_project_root = true;
-        assert_eq!(roots.for_links(&links), [cwd, repo.path().to_owned()]);
+        assert!(!prompt.contains("yyy"));
     }
 
     #[test]

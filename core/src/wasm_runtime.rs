@@ -254,6 +254,11 @@ impl WasmManifestHeader {
                 feature: "wasi_http".to_owned(),
             });
         }
+        if self.links.wasi_project_root && !self.links.wasi {
+            return Err(ManifestError::WasiRequired {
+                feature: "wasi_project_root".to_owned(),
+            });
+        }
         if self.limits.timeout_ms.unwrap_or(u64::MAX) == 0 {
             return Err(ManifestError::LimitMustNotBeZero {
                 field: "timeout_ms".to_owned(),
@@ -434,8 +439,7 @@ pub struct WasmLinkConfig {
     #[serde(default)]
     pub wasi_http: bool,
     /// If true, a middleware module may read the whole Git checkout around the
-    /// working directory, not only the working directory. Ignored unless
-    /// `wasi = true`.
+    /// working directory during a turn. Requires `wasi = true`.
     #[serde(default)]
     pub wasi_project_root: bool,
 }

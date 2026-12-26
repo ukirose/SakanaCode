@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use semver::Version;
@@ -30,11 +30,13 @@ use crate::constants::middleware::MAX_STATE_BYTES;
 use crate::constants::wasm_runtime::MAX_OUTPUT_BYTES as DEFAULT_MAX_OUTPUT_BYTES;
 use crate::constants::wasm_runtime::MEMORY_MB as DEFAULT_MEMORY_MB;
 use crate::constants::wasm_runtime::TIMEOUT_MS as DEFAULT_TIMEOUT_MS;
-use crate::middleware::runtime::{MiddlewareRoots, MiddlewareTurnContext};
+use crate::middleware::runtime::MiddlewareTurnContext;
+use crate::pathutils::project_root;
 use crate::wasm_runtime::{
     build_default_linker, default_wasi_view_impls, load_embedded_wasm_component,
     load_wasm_component, run_wasm_with_deadline_async, shared_engine, store_limits,
-    wasm_module_log, ManifestError, WasiResources, WasmManifest, WasmManifestHeader,
+    wasm_module_log, ManifestError, WasiResources, WasmLinkConfig, WasmManifest,
+    WasmManifestHeader,
 };
 
 fn middleware_home_dir() -> Option<PathBuf> {
@@ -135,6 +137,18 @@ impl sakanacode::middleware::host::Host for HostState {
     }
 }
 
+/// List the directories a module may read during a turn.
+///
+/// These are the `shared` ones of every module and, for a module that declares
+/// `links.wasi_project_root`, the Git checkout around `cwd`.
+fn module_roots(links: &WasmLinkConfig, shared: &[PathBuf], cwd: &Path) -> Vec<PathBuf> {
+    let mut roots = shared.to_vec();
+    if links.wasi_project_root {
+        roots.extend(project_root(cwd).map(Path::to_owned));
+    }
+    roots
+}
+
 #[derive(Clone)]
 pub struct Impl {
     manifest: WasmMiddlewareManifest,
@@ -199,7 +213,7 @@ impl Impl {
     async fn call<F, Fut>(
         &self,
         client: &LlmClient,
-        roots: &MiddlewareRoots,
+        roots: &[PathBuf],
         state: Arc<Mutex<Value>>,
         f: F,
     ) -> Result<String, InvokeError>
@@ -228,10 +242,7 @@ impl Impl {
                 limits,
                 parameters_json: self.parameters_json(),
                 state,
-                wasi_resources: WasiResources::with_preopen_roots(
-                    self.manifest.links(),
-                    &roots.for_links(self.manifest.links()),
-                ),
+                wasi_resources: WasiResources::with_preopen_roots(self.manifest.links(), roots),
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -309,10 +320,11 @@ impl Impl {
             .expect("MiddlewareEventEnvelope must always be serializable");
         let module_state = Arc::new(Mutex::new(state.remove(module_id).unwrap_or(Value::Null)));
 
+        let roots = module_roots(manifest.links(), &turn_context.roots, turn_context.cwd);
         let result = self
             .invoke_impl(
                 &turn_context.client,
-                &turn_context.roots,
+                &roots,
                 &event_json,
                 Arc::clone(&module_state),
             )
@@ -355,7 +367,7 @@ impl Impl {
     async fn invoke_impl(
         &self,
         client: &LlmClient,
-        roots: &MiddlewareRoots,
+        roots: &[PathBuf],
         event_json: &str,
         state: Arc<Mutex<Value>>,
     ) -> Result<String, InvokeError> {
@@ -374,7 +386,7 @@ impl Impl {
     pub(crate) async fn slash_commands(
         &self,
         client: &LlmClient,
-        roots: &MiddlewareRoots,
+        roots: &[PathBuf],
         context: &MiddlewareContext,
     ) -> Vec<ExtCmd> {
         let context_json =
@@ -658,6 +670,24 @@ max_output_bytes = 65536
 [parameters]
 message = "hello"
 "#;
+
+    #[test]
+    fn only_a_module_that_asks_may_read_the_whole_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(dir.path()).unwrap();
+        let cwd = repo.join("app");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::create_dir(repo.join(".git")).unwrap();
+        let shared = [cwd.clone()];
+        let mut links = WasmLinkConfig {
+            wasi: true,
+            ..WasmLinkConfig::default()
+        };
+
+        assert_eq!(module_roots(&links, &shared, &cwd), [cwd.clone()]);
+        links.wasi_project_root = true;
+        assert_eq!(module_roots(&links, &shared, &cwd), [cwd.clone(), repo]);
+    }
 
     #[test]
     fn parameter_overrides_merge_over_manifest_defaults() {

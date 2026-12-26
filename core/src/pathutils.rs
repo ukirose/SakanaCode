@@ -49,9 +49,12 @@ pub fn resolve_relative(base: &Path, path: &Path) -> PathBuf {
 ///
 /// # Returns
 ///
-/// `None` outside a Git checkout.
+/// `None` outside a Git checkout, and when `cwd` is not a canonical path: its
+/// parents as spelled may then belong to another project.
 pub fn project_root(cwd: &Path) -> Option<&Path> {
-    cwd.ancestors().find(|dir| dir.join(".git").exists())
+    let canonical = std::fs::canonicalize(cwd).is_ok_and(|path| path == cwd);
+    cwd.ancestors()
+        .find(|dir| canonical && dir.join(".git").exists())
 }
 
 /// Return whether `name` is one file name, not a path or traversal.
@@ -464,17 +467,29 @@ mod tests {
 
     #[test]
     fn project_root_is_the_nearest_git_checkout() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("vendor/lib/app");
+        let (_dir, repo) = canonical_tempdir();
+        let app = repo.join("vendor/lib/app");
         std::fs::create_dir_all(&app).unwrap();
-        std::fs::create_dir(dir.path().join(".git")).unwrap();
-        assert_eq!(project_root(&app), Some(dir.path()));
-        assert_eq!(project_root(dir.path()), Some(dir.path()));
+        assert_eq!(project_root(&app), None);
+        std::fs::create_dir(repo.join(".git")).unwrap();
+        assert_eq!(project_root(&app), Some(repo.as_path()));
+        assert_eq!(project_root(&repo), Some(repo.as_path()));
 
         // A submodule or linked worktree has a `.git` file.
-        let lib = dir.path().join("vendor/lib");
+        let lib = repo.join("vendor/lib");
         std::fs::write(lib.join(".git"), "gitdir: elsewhere").unwrap();
         assert_eq!(project_root(&app), Some(lib.as_path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_directory_does_not_belong_to_the_project_around_the_link() {
+        let (_dir, base) = canonical_tempdir();
+        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        std::fs::create_dir(base.join("other")).unwrap();
+        let link = base.join("repo/link");
+        std::os::unix::fs::symlink(base.join("other"), &link).unwrap();
+        assert_eq!(project_root(&link), None);
     }
 
     /// Resolve a temporary directory to the path its filesystem walk starts from.
