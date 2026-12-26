@@ -18,9 +18,8 @@ use glob::glob;
 use sha2::{Digest, Sha256};
 
 use super::OpenSessionError;
-use crate::constants::agent::{GLOBS_REPO_SPECIFIC_PROMPTS, PROJECT_INSTRUCTIONS_FILE};
+use crate::constants::agent::GLOBS_REPO_SPECIFIC_PROMPTS;
 use crate::constants::path::TRUSTED_REPOS_FILE;
-use crate::pathutils::project_root;
 use crate::project_config::global_config_dir;
 
 static USER_TRUSTED_REPOS: LazyLock<RwLock<BTreeSet<String>>> = LazyLock::new(|| {
@@ -139,15 +138,6 @@ fn repo_prompt_paths(cwd: &Path) -> BTreeSet<PathBuf> {
         for path in matches.flatten().filter(|path| path.is_file()) {
             paths.insert(path);
         }
-    }
-    if let Some(root) = project_root(cwd) {
-        let parents = cwd.ancestors().skip(1);
-        paths.extend(
-            parents
-                .take_while(|dir| dir.starts_with(root))
-                .map(|dir| dir.join(PROJECT_INSTRUCTIONS_FILE))
-                .filter(|path| path.is_file()),
-        );
     }
     paths
 }
