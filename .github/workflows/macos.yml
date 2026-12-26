@@ -1,0 +1,119 @@
+name: cli tests on macOS
+'on':
+  push:
+    branches:
+    - exec-json-macos
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  std_modules:
+    name: std modules (Linux)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust toolchain
+      run: rustup toolchain install --no-self-update
+    - name: Install cargo-component
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-component
+    - name: Cache module dependencies
+      uses: actions/cache@v6
+      with:
+        path: std_modules/target
+        key: std-modules-${{ runner.os }}-${{ hashFiles('std_modules/*/Cargo.toml', 'sdk/rust/**', 'core/wit/middleware/**') }}
+        restore-keys: 'std-modules-${{ runner.os }}-
+
+          '
+    - name: Build modules
+      env:
+        CARGO_TARGET_DIR: ${{ github.workspace }}/std_modules/target
+      run: "set -eu\n# A shared target dir keeps the SDK and WIT dependencies compiled once.\n# Cargo serializes builds on that dir's lock, so stay sequential. Iterate\n# manifests so the cached `std_modules/target/` is not mistaken for a\n# module.\nfor manifest in std_modules/*/Cargo.toml; do\n  dir=$(dirname \"$manifest\")\n  name=$(basename \"$dir\")\n  cargo component build --release --manifest-path \"$manifest\"\n  cp \"$CARGO_TARGET_DIR/wasm32-wasip1/release/$name.wasm\" \"$dir/$name.wasm\"\ndone\n"
+    - name: Upload components
+      uses: actions/upload-artifact@v7
+      with:
+        name: std-modules
+        path: std_modules/*/*.wasm
+        retention-days: 1
+        if-no-files-found: error
+  tests:
+    name: tests (${{ matrix.dir }}, ${{ matrix.os.name }})
+    needs: std_modules
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - name: macos-14
+          runner: macos-14
+        - name: macos-15
+          runner: macos-15
+        - name: macos-26
+          runner: macos-26
+        - name: macos-15-intel
+          runner: macos-15-intel
+        dir:
+        - cli
+    runs-on: ${{ matrix.os.runner }}
+    steps:
+    - uses: actions/checkout@v7
+    - name: Compute apt cache epoch
+      if: matrix.dir == 'tauri/src-tauri'
+      id: apt-epoch
+      run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+    - name: Cache apt archives
+      if: matrix.dir == 'tauri/src-tauri'
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: apt-tauri-${{ runner.os }}-${{ hashFiles('.github/apt-packages-tauri.txt') }}-${{ steps.apt-epoch.outputs.day }}
+        restore-keys: apt-tauri-${{ runner.os }}-${{ hashFiles('.github/apt-packages-tauri.txt') }}-
+    - name: Install Tauri system deps
+      if: matrix.dir == 'tauri/src-tauri'
+      env:
+        DEBIAN_FRONTEND: noninteractive
+        APT_ARCHIVES: ${{ runner.temp }}/apt-archives
+      run: "mkdir -p \"$APT_ARCHIVES/partial\"\nsudo apt-get update -o Acquire::Languages=none\n# Word splitting on the package list is intentional.\nsudo -E timeout 600 apt-get install -y --no-install-recommends \\\n  -o Dir::Cache::archives=\"$APT_ARCHIVES\" \\\n  $(grep -vE '^[[:space:]]*(#|$)' .github/apt-packages-tauri.txt)\n# Drop superseded .deb files so the cache does not grow without bound.\nsudo apt-get autoclean -y -o Dir::Cache::archives=\"$APT_ARCHIVES\"\n# apt writes the .deb files back as root; the cache save step runs as\n# the runner user and needs to read them.\nsudo chown -R \"$(id -u):$(id -g)\" \"$APT_ARCHIVES\"\n"
+    - name: Install Rust toolchain
+      run: rustup toolchain install --no-self-update
+    - name: Cache Rust dependencies
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ matrix.dir }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Install cargo-component
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-component
+    - name: Download std module components
+      uses: actions/download-artifact@v8
+      with:
+        name: std-modules
+        path: ${{ runner.temp }}/std-modules
+    - name: Link embedded std modules
+      run: "set -eu\nmkdir -p core/embedded_wasm\nfor wasm in \"$RUNNER_TEMP\"/std-modules/*/*.wasm; do\n  name=$(basename \"$wasm\" .wasm)\n  cp \"$wasm\" \"std_modules/$name/$name.wasm\"\n  ln -sf \"../../std_modules/$name/$name.wasm\" \"core/embedded_wasm/$name.wasm\"\n  ln -sf \"../../std_modules/$name/manifest.toml\" \"core/embedded_wasm/$name.toml\"\ndone\n"
+    - name: Check TypeScript bindings are up to date
+      if: matrix.dir == 'core' && runner.os == 'Linux'
+      run: "rm -f core/bindings/*.ts\ncargo test --manifest-path core/Cargo.toml export_bindings\nif ! git diff --exit-code --stat -- core/bindings; then\n  echo \"::error::core/bindings is stale. Run 'pnpm --dir tauri gen:bindings' and commit the result.\"\n  exit 1\nfi\nif [ -n \"$(git status --porcelain --untracked-files=all -- core/bindings)\" ]; then\n  git status --porcelain --untracked-files=all -- core/bindings\n  echo \"::error::core/bindings has untracked files. Run 'pnpm --dir tauri gen:bindings' and commit the result.\"\n  exit 1\nfi\n"
+    - name: Set up bubblewrap
+      if: matrix.dir == 'core' && runner.os == 'Linux'
+      run: 'sudo apt-get update -o Acquire::Languages=none
+
+        sudo apt-get install -y --no-install-recommends bubblewrap
+
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+        # The tests run on Landlock alone where this fails: it must not here.
+
+        /usr/bin/bwrap --unshare-user --cap-drop ALL --ro-bind / / /usr/bin/bwrap --version
+
+        '
+    - name: Run tests
+      uses: ClementTsang/cargo-action@v0.0.7
+      with:
+        command: test
+        args: --verbose
+        directory: ${{ matrix.dir }}
