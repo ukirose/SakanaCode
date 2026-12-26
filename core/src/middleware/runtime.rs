@@ -33,10 +33,11 @@ use crate::agent::UiKind;
 use crate::client::message::Message;
 use crate::client::protocol::{ToolCall, ToolSpec};
 use crate::client::LlmClient;
+use crate::pathutils::project_root;
 use crate::project_config::MiddlewareActivation;
 use crate::tools::media::ToolOutputImage;
 use crate::tools::ToolCapability;
-use crate::wasm_runtime::{best_effort_name, WasmManifest};
+use crate::wasm_runtime::{best_effort_name, WasmLinkConfig, WasmManifest};
 
 /// Get the per-session sidecar that holds the latest middleware states.
 fn state_file_path(cwd: &Path, session_id: &str) -> PathBuf {
@@ -120,10 +121,40 @@ impl Drop for StateLease<'_> {
     }
 }
 
+/// Directories that middleware modules may read.
+#[derive(Clone, Debug)]
+pub struct MiddlewareRoots {
+    /// The working directory and the user-level folders, for every module.
+    shared: Vec<PathBuf>,
+    /// The Git checkout around the working directory, for modules that declare
+    /// `links.wasi_project_root`.
+    project: Option<PathBuf>,
+}
+
+impl MiddlewareRoots {
+    fn new(cwd: &Path) -> Self {
+        let mut shared = vec![cwd.to_owned()];
+        if let Some(home) = middleware_home_dir() {
+            shared.push(home.join(".sakana"));
+            shared.push(home.join(".agents"));
+        }
+        Self {
+            shared,
+            project: project_root(cwd).map(Path::to_owned),
+        }
+    }
+
+    /// List the directories a module with these `links` may read.
+    pub(super) fn for_links(&self, links: &WasmLinkConfig) -> Vec<PathBuf> {
+        let project = self.project.iter().filter(|_| links.wasi_project_root);
+        self.shared.iter().chain(project).cloned().collect()
+    }
+}
+
 /// Host facts included in every middleware invocation for one turn.
 pub struct MiddlewareTurnContext<'a> {
     pub client: Cow<'a, LlmClient>,
-    pub roots: Cow<'a, [PathBuf]>,
+    pub roots: Cow<'a, MiddlewareRoots>,
     pub session_id: &'a str,
     pub turn_id: &'a str,
     pub cwd: &'a Path,
@@ -138,7 +169,7 @@ pub struct MiddlewareTurnContext<'a> {
 pub struct MiddlewareHost {
     enabled: bool,
     activation: BTreeMap<String, bool>,
-    roots: Vec<PathBuf>,
+    roots: MiddlewareRoots,
     state: Mutex<MiddlewareState>,
     /// Scoped like `state`: sub-agents share both.
     compactions: AtomicU64,
@@ -163,15 +194,10 @@ impl MiddlewareHost {
         cwd: &Path,
         config: &MiddlewareActivation,
     ) -> Self {
-        let mut roots = vec![cwd.to_owned()];
-        if let Some(home) = middleware_home_dir() {
-            roots.push(home.join(".sakana"));
-            roots.push(home.join(".agents"));
-        }
         Self {
             enabled: config.enabled,
             activation: config.module_activation_flags.clone(),
-            roots,
+            roots: MiddlewareRoots::new(cwd),
             state: Mutex::new(BTreeMap::new()),
             compactions: AtomicU64::new(0),
             invoke_lock: tokio::sync::Mutex::new(()),
@@ -607,7 +633,7 @@ impl MiddlewareHost {
             .collect()
     }
 
-    pub(crate) fn roots(&self) -> &[PathBuf] {
+    pub(crate) const fn roots(&self) -> &MiddlewareRoots {
         &self.roots
     }
 
@@ -976,6 +1002,94 @@ mod tests {
         assert!(chat.is_active());
         assert!(!chat.registered_module_ids().is_empty());
         let _ = std::fs::remove_dir_all(cwd);
+    }
+
+    /// Run the built-in modules before a model call and return the system prompt.
+    async fn system_prompt_in(cwd: &Path) -> String {
+        let client = LlmClient::new_null();
+        let host =
+            MiddlewareHost::from_config(client.clone(), cwd, &MiddlewareActivation::default());
+        let turn = MiddlewareTurnContext {
+            client: Cow::Owned(client),
+            roots: Cow::Borrowed(host.roots()),
+            session_id: "session",
+            turn_id: "turn",
+            cwd,
+            is_subagent: true,
+            ui_kind: &UiKind::Cli,
+            compaction_count: 0,
+            session_title: String::new(),
+        };
+        let (messages, _, _) = host
+            .reduce_model_request(turn, vec![Message::system("base")], &mut Vec::new())
+            .await;
+        messages[0].content.clone().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_session_in_a_subdirectory_gets_the_instructions_of_the_repository() {
+        let repo = tempfile::tempdir().unwrap();
+        let app = repo.path().join("packages/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        std::fs::write(repo.path().join("AGENTS.md"), "root rule").unwrap();
+        std::fs::write(repo.path().join("packages/AGENTS.md"), "packages rule").unwrap();
+        std::fs::write(app.join("AGENTS.md"), "app rule").unwrap();
+
+        let prompt = system_prompt_in(&app).await;
+        let position = |rule| {
+            prompt
+                .find(rule)
+                .unwrap_or_else(|| panic!("{rule}: {prompt}"))
+        };
+        assert!(position("root rule") < position("packages rule"));
+        assert!(position("packages rule") < position("app rule"));
+    }
+
+    #[tokio::test]
+    async fn parent_instructions_stay_out_without_a_repository() {
+        let parent = tempfile::tempdir().unwrap();
+        let cwd = parent.path().join("cwd");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::write(parent.path().join("AGENTS.md"), "parent rule").unwrap();
+        std::fs::write(cwd.join("AGENTS.md"), "cwd rule").unwrap();
+
+        let prompt = system_prompt_in(&cwd).await;
+        assert!(prompt.contains("cwd rule"), "{prompt}");
+        assert!(!prompt.contains("parent rule"), "{prompt}");
+    }
+
+    /// Instructions beyond the module's output limit must not push out those
+    /// of the working directory.
+    #[tokio::test]
+    async fn oversized_parent_instructions_leave_the_nearest_ones() {
+        let repo = tempfile::tempdir().unwrap();
+        let app = repo.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        std::fs::write(repo.path().join("AGENTS.md"), "x".repeat(300 * 1024)).unwrap();
+        std::fs::write(app.join("AGENTS.md"), "app rule").unwrap();
+
+        let prompt = system_prompt_in(&app).await;
+        assert!(prompt.contains("app rule"));
+        assert!(!prompt.contains("xxx"));
+    }
+
+    #[test]
+    fn only_a_module_that_asks_may_read_the_whole_repository() {
+        let repo = tempfile::tempdir().unwrap();
+        let cwd = repo.path().join("app");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let roots = MiddlewareRoots::new(&cwd);
+        let mut links = WasmLinkConfig {
+            wasi: true,
+            ..WasmLinkConfig::default()
+        };
+
+        assert_eq!(roots.for_links(&links), [cwd.clone()]);
+        links.wasi_project_root = true;
+        assert_eq!(roots.for_links(&links), [cwd, repo.path().to_owned()]);
     }
 
     #[test]

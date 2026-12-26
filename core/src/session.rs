@@ -1069,7 +1069,7 @@ impl Session {
     fn middleware_turn_context<'a>(&'a self, id: &'a str) -> MiddlewareTurnContext<'a> {
         MiddlewareTurnContext {
             client: Cow::Owned(self.client()),
-            roots: Cow::Owned(self.agent_state().middleware_host().roots().to_owned()),
+            roots: Cow::Owned(self.agent_state().middleware_host().roots().clone()),
             session_id: self.id(),
             turn_id: id,
             cwd: self.cwd(),

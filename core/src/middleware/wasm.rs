@@ -30,7 +30,7 @@ use crate::constants::middleware::MAX_STATE_BYTES;
 use crate::constants::wasm_runtime::MAX_OUTPUT_BYTES as DEFAULT_MAX_OUTPUT_BYTES;
 use crate::constants::wasm_runtime::MEMORY_MB as DEFAULT_MEMORY_MB;
 use crate::constants::wasm_runtime::TIMEOUT_MS as DEFAULT_TIMEOUT_MS;
-use crate::middleware::runtime::MiddlewareTurnContext;
+use crate::middleware::runtime::{MiddlewareRoots, MiddlewareTurnContext};
 use crate::wasm_runtime::{
     build_default_linker, default_wasi_view_impls, load_embedded_wasm_component,
     load_wasm_component, run_wasm_with_deadline_async, shared_engine, store_limits,
@@ -199,7 +199,7 @@ impl Impl {
     async fn call<F, Fut>(
         &self,
         client: &LlmClient,
-        roots: &[PathBuf],
+        roots: &MiddlewareRoots,
         state: Arc<Mutex<Value>>,
         f: F,
     ) -> Result<String, InvokeError>
@@ -228,7 +228,10 @@ impl Impl {
                 limits,
                 parameters_json: self.parameters_json(),
                 state,
-                wasi_resources: WasiResources::with_preopen_roots(self.manifest.links(), roots),
+                wasi_resources: WasiResources::with_preopen_roots(
+                    self.manifest.links(),
+                    &roots.for_links(self.manifest.links()),
+                ),
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -352,7 +355,7 @@ impl Impl {
     async fn invoke_impl(
         &self,
         client: &LlmClient,
-        roots: &[PathBuf],
+        roots: &MiddlewareRoots,
         event_json: &str,
         state: Arc<Mutex<Value>>,
     ) -> Result<String, InvokeError> {
@@ -371,7 +374,7 @@ impl Impl {
     pub(crate) async fn slash_commands(
         &self,
         client: &LlmClient,
-        roots: &[PathBuf],
+        roots: &MiddlewareRoots,
         context: &MiddlewareContext,
     ) -> Vec<ExtCmd> {
         let context_json =

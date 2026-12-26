@@ -42,6 +42,18 @@ pub fn resolve_relative(base: &Path, path: &Path) -> PathBuf {
     }
 }
 
+/// Find the top of the Git checkout that contains `cwd`.
+///
+/// This is the nearest directory, `cwd` included, that holds a `.git`
+/// directory or, in a linked worktree or submodule, a `.git` file.
+///
+/// # Returns
+///
+/// `None` outside a Git checkout.
+pub fn project_root(cwd: &Path) -> Option<&Path> {
+    cwd.ancestors().find(|dir| dir.join(".git").exists())
+}
+
 /// Return whether `name` is one file name, not a path or traversal.
 ///
 /// A bare name has one normal component and no `/` or `\` on any platform.
@@ -449,6 +461,21 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
 
     use super::*;
+
+    #[test]
+    fn project_root_is_the_nearest_git_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("vendor/lib/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        assert_eq!(project_root(&app), Some(dir.path()));
+        assert_eq!(project_root(dir.path()), Some(dir.path()));
+
+        // A submodule or linked worktree has a `.git` file.
+        let lib = dir.path().join("vendor/lib");
+        std::fs::write(lib.join(".git"), "gitdir: elsewhere").unwrap();
+        assert_eq!(project_root(&app), Some(lib.as_path()));
+    }
 
     /// Resolve a temporary directory to the path its filesystem walk starts from.
     ///

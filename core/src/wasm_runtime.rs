@@ -433,6 +433,11 @@ pub struct WasmLinkConfig {
     /// wasmtime-wasi-http. Ignored unless `wasi = true`.
     #[serde(default)]
     pub wasi_http: bool,
+    /// If true, a middleware module may read the whole Git checkout around the
+    /// working directory, not only the working directory. Ignored unless
+    /// `wasi = true`.
+    #[serde(default)]
+    pub wasi_project_root: bool,
 }
 
 impl WasmLinkConfig {
