@@ -50,9 +50,10 @@ pub fn resolve_relative(base: &Path, path: &Path) -> PathBuf {
 /// # Returns
 ///
 /// `None` outside a Git checkout, and when `cwd` is not a canonical path: its
-/// parents as spelled may then belong to another project.
+/// parents as spelled may then belong to another project. Always `None` on
+/// Windows, where a module cannot open the parents by their native paths.
 pub fn project_root(cwd: &Path) -> Option<&Path> {
-    let canonical = std::fs::canonicalize(cwd).is_ok_and(|path| path == cwd);
+    let canonical = !cfg!(windows) && std::fs::canonicalize(cwd).is_ok_and(|path| path == cwd);
     cwd.ancestors()
         .find(|dir| canonical && dir.join(".git").exists())
 }
@@ -465,6 +466,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn project_root_is_the_nearest_git_checkout() {
         let (_dir, repo) = canonical_tempdir();

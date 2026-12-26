@@ -1000,26 +1000,37 @@ mod tests {
         messages[0].content.clone().unwrap()
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_session_in_a_subdirectory_gets_the_instructions_of_the_repository() {
-        let repo = tempfile::tempdir().unwrap();
-        let app = std::fs::canonicalize(repo.path())
-            .unwrap()
-            .join("packages/app");
-        std::fs::create_dir_all(&app).unwrap();
-        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
-        std::fs::write(repo.path().join("AGENTS.md"), "root rule").unwrap();
-        std::fs::write(repo.path().join("packages/AGENTS.md"), "packages rule").unwrap();
-        std::fs::write(app.join("AGENTS.md"), "app rule").unwrap();
+        // A repository has a `.git` directory, a linked worktree or submodule a
+        // file, and some setups a symlink out of the checkout.
+        let elsewhere = tempfile::tempdir().unwrap();
+        for kind in ["directory", "file", "symlink"] {
+            let repo = tempfile::tempdir().unwrap();
+            let app = std::fs::canonicalize(repo.path())
+                .unwrap()
+                .join("packages/app");
+            std::fs::create_dir_all(&app).unwrap();
+            let git = repo.path().join(".git");
+            match kind {
+                "directory" => std::fs::create_dir_all(git).unwrap(),
+                "file" => std::fs::write(git, "gitdir: elsewhere").unwrap(),
+                _ => std::os::unix::fs::symlink(elsewhere.path(), git).unwrap(),
+            }
+            std::fs::write(repo.path().join("AGENTS.md"), "root rule").unwrap();
+            std::fs::write(repo.path().join("packages/AGENTS.md"), "packages rule").unwrap();
+            std::fs::write(app.join("AGENTS.md"), "app rule").unwrap();
 
-        let prompt = system_prompt_in(&app).await;
-        let position = |rule| {
-            prompt
-                .find(rule)
-                .unwrap_or_else(|| panic!("{rule}: {prompt}"))
-        };
-        assert!(position("root rule") < position("packages rule"));
-        assert!(position("packages rule") < position("app rule"));
+            let prompt = system_prompt_in(&app).await;
+            let position = |rule| {
+                prompt
+                    .find(rule)
+                    .unwrap_or_else(|| panic!("{kind}, {rule}: {prompt}"))
+            };
+            assert!(position("root rule") < position("packages rule"));
+            assert!(position("packages rule") < position("app rule"));
+        }
     }
 
     #[tokio::test]
@@ -1037,6 +1048,7 @@ mod tests {
 
     /// The host drops a response over the module's output limit as a whole, so
     /// large files of parent directories must not push out the nearest one.
+    #[cfg(unix)]
     #[tokio::test]
     async fn oversized_parent_instructions_leave_the_nearest_ones() {
         let repo = tempfile::tempdir().unwrap();

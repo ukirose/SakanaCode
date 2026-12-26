@@ -8,12 +8,11 @@ base system prompt **before every model call**.
 - Hook point: `model.before_call`.
 - On each turn it reads `event.runtime.cwd` and tries to open `AGENTS.md` there
   and in each parent directory up to the top of the Git checkout. Outside a Git
-  checkout it reads only `${cwd}/AGENTS.md`.
+  checkout, and on Windows, it reads only `${cwd}/AGENTS.md`.
 - If a non-empty file exists, it reads the assembled request's first
   `system` message from the `model.before_call` payload, appends a short
   `AGENTS.md` provenance header plus the file contents, outermost file first,
-  and returns a
-  `model.system.replace` action with the combined prompt.
+  and returns a `model.system.replace` action with the combined prompt.
 - The host then replaces only the leading/base system message content. User,
   assistant, tool messages, and tool calls are left untouched. If there is no
   system message, the host inserts one.

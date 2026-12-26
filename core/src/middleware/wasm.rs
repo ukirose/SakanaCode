@@ -671,6 +671,7 @@ max_output_bytes = 65536
 message = "hello"
 "#;
 
+    #[cfg(unix)]
     #[test]
     fn only_a_module_that_asks_may_read_the_whole_repository() {
         let dir = tempfile::tempdir().unwrap();

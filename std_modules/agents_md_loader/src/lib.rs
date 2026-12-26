@@ -82,25 +82,26 @@ fn handle_inner(event_json: &str) -> String {
         return empty_response(&event.invocation_id);
     }
 
-    let mut files: Vec<(String, String)> =
-        instruction_dirs(cwd, |dir| std::fs::metadata(format!("{dir}/.git")).is_ok())
-            .into_iter()
-            .map(|dir| format!("{dir}/{AGENTS_FILE}"))
-            .filter_map(|path| {
-                // A missing file (or no read access) is the common, non-error case.
-                let size = std::fs::metadata(&path).ok()?.len();
-                if size > event.limits.max_output_bytes {
-                    host::log(
-                        "warn",
-                        &format!("agents_md_loader: skipping {path}: over the module output limit"),
-                    );
-                    return None;
-                }
-                let content = std::fs::read_to_string(&path).ok()?;
-                let content = content.trim();
-                (!content.is_empty()).then(|| (path, content.to_owned()))
-            })
-            .collect();
+    let mut files: Vec<(String, String)> = instruction_dirs(cwd, |dir| {
+        std::fs::symlink_metadata(format!("{dir}/.git")).is_ok()
+    })
+    .into_iter()
+    .map(|dir| format!("{dir}/{AGENTS_FILE}"))
+    .filter_map(|path| {
+        // A missing file (or no read access) is the common, non-error case.
+        let size = std::fs::metadata(&path).ok()?.len();
+        if size > event.limits.max_output_bytes {
+            host::log(
+                "warn",
+                &format!("agents_md_loader: skipping {path}: over the module output limit"),
+            );
+            return None;
+        }
+        let content = std::fs::read_to_string(&path).ok()?;
+        let content = content.trim();
+        (!content.is_empty()).then(|| (path, content.to_owned()))
+    })
+    .collect();
 
     let existing_system_prompt = payload
         .messages
@@ -148,7 +149,8 @@ fn handle_inner(event_json: &str) -> String {
 /// List the directories from the nearest one that `is_checkout` down to `cwd`.
 ///
 /// This is only `cwd` when no parent is a Git checkout. The host hides parents
-/// outside the checkout, so `is_checkout` finds nothing there.
+/// outside the checkout, and all parents on Windows, so `is_checkout` finds
+/// nothing there.
 fn instruction_dirs(cwd: &str, is_checkout: impl Fn(&str) -> bool) -> Vec<&str> {
     let mut dirs = vec![cwd];
     while let Some(dir) = dirs.last().copied().filter(|dir| !is_checkout(dir)) {
@@ -174,7 +176,7 @@ fn agents_section(cwd: &str, files: &[(String, String)]) -> String {
     let mut section = String::from(
         "The following project-specific instructions come from the workspace's AGENTS.md files. \
          Each file applies to its directory and everything below it. \
-         Where two files disagree, follow the later one.",
+         Where two files disagree, follow the one nearer to the working directory.",
     );
     for (path, content) in files {
         section.push_str(&format!("\n\nFrom {path}:\n\n{content}"));

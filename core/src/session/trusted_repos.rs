@@ -226,6 +226,7 @@ mod tests {
         assert_ne!(first, second);
     }
 
+    #[cfg(unix)]
     #[test]
     fn instructions_of_parent_directories_need_trust_inside_a_repository() {
         let dir = tempfile::tempdir().unwrap();
@@ -240,7 +241,16 @@ mod tests {
         std::fs::write(dir.path().join("AGENTS.md"), "still outside").unwrap();
         assert_eq!(repo_signature(&cwd).unwrap(), first);
         std::fs::write(dir.path().join("packages/AGENTS.md"), "second").unwrap();
-        assert_ne!(repo_signature(&cwd).unwrap(), first);
+        let second = repo_signature(&cwd).unwrap();
+        assert_ne!(second, first);
+
+        // With the checkout further up, the files in between still count.
+        std::fs::remove_dir(dir.path().join("packages/.git")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let both = repo_signature(&cwd).unwrap();
+        assert_ne!(both, second);
+        std::fs::write(dir.path().join("packages/AGENTS.md"), "third").unwrap();
+        assert_ne!(repo_signature(&cwd).unwrap(), both);
     }
 
     #[test]
