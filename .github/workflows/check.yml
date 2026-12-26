@@ -1,0 +1,46 @@
+name: exec json check
+on:
+  push:
+    branches: [exec-json-check]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - run: rustup toolchain install --no-self-update
+      - uses: taiki-e/install-action@v2
+        with: {tool: cargo-component}
+      - name: Build modules
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/std_modules/target
+        run: |
+          for manifest in std_modules/*/Cargo.toml; do
+            dir=$(dirname "$manifest"); name=$(basename "$dir")
+            cargo component build --release --manifest-path "$manifest"
+            cp "$CARGO_TARGET_DIR/wasm32-wasip1/release/$name.wasm" "$dir/$name.wasm"
+          done
+      - name: main, the new test has to fail
+        run: |
+          git show 62fc56d9:cli/src/main.rs > cli/src/main.rs
+          if cargo test --manifest-path cli/Cargo.toml --test exec_output -- --nocapture; then echo "PASSED ON MAIN"; exit 1; else echo "FAILS ON MAIN AS EXPECTED"; fi
+          mkdir -p /tmp/h && printf '{ not json' > /tmp/h/providers.json
+          cargo build --manifest-path cli/Cargo.toml && cp cli/target/debug/sakana /tmp/sakana-main; git checkout cli/src/main.rs
+      - name: fix, tests, format and lints
+        run: |
+          cargo test --manifest-path cli/Cargo.toml --test exec_output --test cwd
+          cargo fmt --manifest-path cli/Cargo.toml --check
+          cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
+          cargo build --manifest-path cli/Cargo.toml && cp cli/target/debug/sakana /tmp/sakana-fix
+      - name: by hand
+        run: |
+          export SAKANA_HOME=/tmp/h SAKANA_API_KEY=test SAKANA_BASE_URL=http://127.0.0.1:1
+          for v in main fix; do for a in "exec hi --json" "-p hi --json" "exec hi" "doctor" "module list --json" "exec hi --json -C /no-such-folder"; do
+            /tmp/sakana-$v $a > /tmp/out 2> /tmp/err; echo "== $v: sakana $a -> exit $?"; sed 's/^/   stdout: /' /tmp/out; sed 's/^/   stderr: /' /tmp/err; done; done
