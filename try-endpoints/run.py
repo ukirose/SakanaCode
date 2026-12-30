@@ -2,12 +2,12 @@
 import copy, json, os, pathlib, subprocess, sys, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-url, model = pathlib.Path("endpoint").read_text().split()
+url, model, key = (pathlib.Path("endpoint").read_text().split() + ["none"])[:3]
 ASK = "Use the bash tool to run exactly this command: echo strict-check"
 
 
 def send(body):
-    request = urllib.request.Request(url + "/responses", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer none"})
+    request = urllib.request.Request(url + "/responses", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key})
     try:
         with urllib.request.urlopen(request, timeout=400) as r:
             status, text = r.status, r.read().decode("utf-8", "replace")
@@ -39,7 +39,7 @@ for name, small in (("full request", False), ("only bash", True)):
             print(f"{name} | {form} strict: false | HTTP {status} | {end} | {calls}", flush=True)
 
 work = pathlib.Path("/tmp/work"); work.mkdir(exist_ok=True)
-env = dict(PATH=os.environ["PATH"], HOME="/tmp/home", SAKANA_HOME="/tmp/home/.sakana", SAKANA_BASE_URL=url, SAKANA_API_KEY="none", SAKANA_MODEL=model, SAKANA_DISABLE_AUTOUPDATE="1")
+env = dict(PATH=os.environ["PATH"], HOME="/tmp/home", SAKANA_HOME="/tmp/home/.sakana", SAKANA_BASE_URL=url, SAKANA_API_KEY=key, SAKANA_MODEL=model, SAKANA_DISABLE_AUTOUPDATE="1")
 r = subprocess.run([str(pathlib.Path("sakana").resolve()), "exec", "--json", "--permission-mode", "full-access", ASK], cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
 print("changed build of Sakana Code: exit", r.returncode)
 print(r.stdout[-1800:], r.stderr[-600:])
