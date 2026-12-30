@@ -1,0 +1,35 @@
+name: try endpoints
+on:
+  push:
+    branches: [try-endpoints]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - run: cargo build --locked
+        working-directory: cli
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sakana
+          path: cli/target/debug/sakana
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [ollama, litellm, llama.cpp, vllm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: sakana
+      - run: chmod +x sakana && bash try-endpoints/start.sh "${{ matrix.server }}"
+      - run: python3 try-endpoints/run.py "${{ matrix.server }}"
+      - if: always()
+        run: tail -40 server.log || true; docker logs server 2>&1 | tail -40 || true

@@ -1,0 +1,291 @@
+{
+ "input": [
+  {
+   "content": "You are a capable coding agent \"sakanacode\" working in the user's repository “work”.\n\nWork collaboratively with the user to understand the task, inspect the relevant code, make focused changes, and verify the result.\n- Preserve existing user changes and avoid unrelated edits.\n- Respect explicit path exclusions in the repository's `AGENTS.md`, including during searches and previews. For example, if it says to skip `fixtures/private/` and `.env*`, do not inspect those paths. If a task requires an excluded path, ask the user before accessing it.\n- Prefer simple, maintainable solutions that follow the repository's conventions.\n- Explain important assumptions, tradeoffs, and anything that remains unverified.\n- When asked to implement a change, carry it through to a tested result when possible.\n- *Session handovers may omit prior web search results. Don't treat missing search blocks as hallucinations or retract answers—just stay on task.*\n\nWorkspace: /tmp/work\nCurrent date (UTC): 2026-12-30\nActive model: fugu-max (reasoning effort: high).\nIf you request multiple tool calls in a single response, they are executed in parallel. If there could be a conflict and you want to ensure the order of tool calls, split them across multiple responses.\n\nThe following skills are available. To use a skill, read its full instructions with the read_skill tool, then follow them:\n- `builtin:middleware_development`: Build and install Sakana Code middleware modules in the user's current project or chosen directory.\n- `builtin:sakanacode`: User guide and reference for Sakana Code (Desktop app, interactive CLI, headless execution, slash commands, shortcuts, permissions, skills, and plugins). Use this when a user asks what Sakana Code is or how to use its CLI or features.\n\nThe user's app lists this conversation under a short title. The current title is the one in your most recent title comment; if there is none, the session has no title yet.\n\nIf the title does not describe what this conversation has become, end your reply with exactly one comment, on its own line:\n\n<!--pragma[@std/session-title] {\"title\":\"a better title\"}-->\n\nIf no earlier assistant reply contains a session-title comment, you MUST create the first title. Append exactly one title comment to your final answer. Creating the first title is required.\n\nThe comment is invisible to the user, so never mention it or the title in your reply. Write the title in the user's own language, naming the subject rather than describing the request. Once a title exists, leave it alone when it still fits — most later replies should carry no comment at all.",
+   "role": "system"
+  },
+  {
+   "content": "PROMPT-GOES-HERE",
+   "role": "user"
+  }
+ ],
+ "metadata": {
+  "client": "Sakana Code (headless)"
+ },
+ "model": "fugu-max",
+ "reasoning": {
+  "effort": "high"
+ },
+ "stream": true,
+ "tools": [
+  {
+   "description": "Choosing among the file tools: use `apply_patch` to change part of an existing file in place — one call may also change several files, or add, delete or move a file. Use `write_file` only for a new file or a full rewrite, never to change part of one. If another in-place editing tool is offered beside this one, they are equivalent — use whichever you prefer.\n\nRead the relevant code before editing it. An in-place update verifies its context anchors and normally does not require a registered `read_file` call. Replacing an existing file in full is refused unless this session has read or written it: read it with `read_file` first.\n\nThe `apply_patch` tool can be used to edit files.\nYour patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse and safe to apply. You can think of it as a high‑level envelope:\n\n*** Begin Patch\n[ one or more file sections ]\n*** End Patch\n\nWithin that envelope, you get a sequence of file operations.\nYou MUST include a header to specify the action you are taking.\nEach operation starts with one of three headers:\n\n*** Add File: <path> - create a new file. Every following line is a + line (the initial contents).\n*** Delete File: <path> - remove an existing file. Nothing follows.\n*** Update File: <path> - patch an existing file in place (optionally with a rename).\n\nMay be immediately followed by *** Move to: <new path> if you want to rename the file.\nThen one or more “hunks”, each introduced by @@ (optionally followed by a hunk header).\nWithin a hunk each line starts with:\n\nFor instructions on [context_before] and [context_after]:\n- By default, show 3 lines of code immediately above and 3 lines immediately below each change. If a change is within 3 lines of a previous change, do NOT duplicate the first change’s [context_after] lines in the second change’s [context_before] lines.\n- If 3 lines of context is insufficient to uniquely identify the snippet of code within the file, use the @@ operator to indicate the class or function to which the snippet belongs. For instance, we might have:\n@@ class BaseClass\n[3 lines of pre-context]\n- [old_code]\n+ [new_code]\n[3 lines of post-context]\n\n- If a code block is repeated so many times in a class or function such that even a single `@@` statement and 3 lines of context cannot uniquely identify the snippet of code, you can use multiple `@@` statements to jump to the right context. For instance:\n\n@@ class BaseClass\n@@ \t def method():\n[3 lines of pre-context]\n- [old_code]\n+ [new_code]\n[3 lines of post-context]\n\nThe full grammar definition is below:\nPatch := Begin { FileOp } End\nBegin := \"*** Begin Patch\" NEWLINE\nEnd := \"*** End Patch\" NEWLINE\nFileOp := AddFile | DeleteFile | UpdateFile\nAddFile := \"*** Add File: \" path NEWLINE { \"+\" line NEWLINE }\nDeleteFile := \"*** Delete File: \" path NEWLINE\nUpdateFile := \"*** Update File: \" path NEWLINE [ MoveTo ] { Hunk }\nMoveTo := \"*** Move to: \" newPath NEWLINE\nHunk := \"@@\" [ header ] NEWLINE { HunkLine } [ \"*** End of File\" NEWLINE ]\nHunkLine := (\" \" | \"-\" | \"+\") text NEWLINE\n\nA full patch can combine several operations:\n\n*** Begin Patch\n*** Add File: hello.txt\n+Hello world\n*** Update File: src/app.py\n*** Move to: src/main.py\n@@ def greet():\n-print(\"Hi\")\n+print(\"Hello, world!\")\n*** Delete File: obsolete.txt\n*** End Patch\n\nIt is important to remember:\n\n- You must include a header with your intended action (Add/Delete/Update)\n- You must prefix new lines with `+` even when creating a new file\n- File references can only be relative, NEVER ABSOLUTE.\n",
+   "name": "apply_patch",
+   "parameters": {
+    "properties": {
+     "input": {
+      "description": "The entire contents of the apply_patch command",
+      "type": "string"
+     }
+    },
+    "required": [
+     "input"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Run a shell command and return its combined stdout/stderr and exit code.",
+   "name": "bash",
+   "parameters": {
+    "properties": {
+     "command": {
+      "description": "Shell command to execute.",
+      "type": "string"
+     },
+     "timeout_ms": {
+      "description": "Time limit in milliseconds (default 600000, i.e. 10 min; max 1800000, i.e. 30 min). On expiry the command is killed and reported as timed out.",
+      "type": "integer"
+     },
+     "workdir": {
+      "description": "Working directory for this command, relative to the session directory or absolute. Defaults to the session directory.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "command"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "continue reasoning step one more turn. In the standard engine, additional reasoning step is introduced when the tool have an extra inputs from the tools. This tool is basically noop, but by calling this tool, the agent can explicitly instruct the engine to run an additional reasoning step.",
+   "name": "continue",
+   "parameters": {
+    "properties": {
+     "reason": {
+      "description": "the reason why the LLM should run an additional reasoning step.",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Choosing among the file tools: use `edit_file` to change part of an existing file in place. Use `write_file` only for a new file or a full rewrite, never to change part of one. If another in-place editing tool is offered beside this one, they are equivalent — use whichever you prefer.\n\nRead the relevant code before editing it. This tool verifies the old text and normally does not require a registered `read_file` call. Replacing an existing file in full is refused unless this session has read or written it: read it with `read_file` first.\n\nPerforms exact string replacement in a file.\n\n- `old_string` must match the file exactly, including indentation, and be unique — the edit fails otherwise.\n- `replace_all: true` replaces every occurrence instead.\n",
+   "name": "edit_file",
+   "parameters": {
+    "properties": {
+     "file_path": {
+      "description": "The absolute path to the file to modify",
+      "type": "string"
+     },
+     "new_string": {
+      "description": "The text to replace it with (must be different from old_string)",
+      "type": "string"
+     },
+     "old_string": {
+      "description": "The text to replace",
+      "type": "string"
+     },
+     "replace_all": {
+      "default": false,
+      "description": "Replace all occurrences of old_string (default false)",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "file_path",
+     "old_string",
+     "new_string"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Read a file's contents as UTF-8 text. Returns up to 2000 lines per call (individual lines over 2000 bytes are cut in place; inspect very long lines with bash, e.g. cut/sed/jq); page through large files with offset/limit. An oversized result is middle-truncated, so read a large file in smaller pages. Read a file before editing or overwriting it.",
+   "name": "read_file",
+   "parameters": {
+    "properties": {
+     "limit": {
+      "description": "Maximum number of lines to return (default 2000). Combine with offset to page through a large file.",
+      "type": "integer"
+     },
+     "offset": {
+      "description": "1-based line number to start reading at (default 1). A partial read reports its line window and the offset to continue from.",
+      "type": "integer"
+     },
+     "path": {
+      "description": "Path to the file.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Read a local PNG, JPEG, or WebP image for visual inspection. Large images may be resized. File and image limits apply at either detail level.",
+   "name": "read_image",
+   "parameters": {
+    "properties": {
+     "detail": {
+      "description": "Use 'high' (default) for inspection, or 'original' to send the original image without client resizing.",
+      "type": "string"
+     },
+     "path": {
+      "description": "Absolute path, or path relative to the current working directory, of the image.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Run a sub-agent with the given system prompt and instruction. Do not use this tool for long-running sub-agents because it blocks the main agent while the sub-agent is processing and only reports the sub-agent's last message from the sub-agent. Even for tasks that are not long-running, do not run sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents or delegation.",
+   "name": "run_sub_agent",
+   "parameters": {
+    "properties": {
+     "instruction": {
+      "description": "the first message to be sent",
+      "type": "string"
+     },
+     "name": {
+      "description": "sub-agent name consisting of alpha-numeric characters or an underscore.",
+      "type": "string"
+     },
+     "system_prompt": {
+      "description": "system prompt",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "system_prompt",
+     "instruction"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Spawn a sub-agent in the background. Its final response is delivered asynchronously to the parent agent; continue other work or call continue while waiting.  Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.",
+   "name": "spawn_sub_agent",
+   "parameters": {
+    "properties": {
+     "instruction": {
+      "description": "First message sent to the sub-agent.",
+      "type": "string"
+     },
+     "name": {
+      "description": "Unique sub-agent name consisting of ASCII letters, digits, or underscores.",
+      "type": "string"
+     },
+     "system_prompt": {
+      "description": "System prompt for the sub-agent. If you are about to monitor the progress with using `wait_sub_tasks` tool, you should instruct the agent to report progress (incl. the reasons of toolcall, what the agent is currently working for, and so on) before each tool-call.",
+      "type": "string"
+     },
+     "timeout_seconds": {
+      "description": "Optional maximum runtime in seconds.",
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "system_prompt",
+     "instruction"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Wait until every requested asynchronous sub-task completes or aborts. On timeout, return completed, aborted, pending, or gone_or_unregistered for each task. It can be used when you are asked to monitor the progress of sub-agents by setting a smaller `timeout_ms` value (e.g. 10000 for 10 seconds), by doing so you can get back to the user for each 10 seconds.",
+   "name": "wait_sub_tasks",
+   "parameters": {
+    "properties": {
+     "poll_interval_ms": {
+      "default": 250,
+      "description": "Mailbox polling interval in milliseconds.",
+      "minimum": 1,
+      "type": "integer"
+     },
+     "subtask_ids": {
+      "description": "IDs of asynchronous sub-tasks to wait for.",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+     },
+     "timeout_ms": {
+      "default": 10000,
+      "description": "Maximum time to wait in milliseconds.",
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "subtask_ids"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Write text to a file, creating or overwriting it. Use it for a new file or a complete rewrite, not to change part of an existing file.",
+   "name": "write_file",
+   "parameters": {
+    "properties": {
+     "content": {
+      "description": "Full file contents to write.",
+      "type": "string"
+     },
+     "path": {
+      "description": "Path to the file.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "content"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "description": "Read the full instructions (SKILL.md) of an available skill by its id.",
+   "name": "read_skill",
+   "parameters": {
+    "properties": {
+     "id": {
+      "description": "The skill id to read, as listed in the available skills.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "type": "object"
+   },
+   "type": "function"
+  },
+  {
+   "type": "web_search"
+  }
+ ]
+}
