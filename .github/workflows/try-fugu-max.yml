@@ -1,0 +1,47 @@
+name: try fugu-max
+on:
+  push:
+    branches: [try-fugu-max]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: before, ref: 7e05ec924e74ef377576fa12b88cb1fe55a43d62 }
+          - { name: after, ref: tools-strict-false }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - run: git log -1 --format='%H %s' && rustup toolchain install --no-self-update
+      - run: cargo build --locked
+        working-directory: cli
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: cli/target/debug/sakana
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+      - run: |
+          sudo useradd --create-home tester
+          sudo install -m 755 before/sakana /opt/one && sudo install -m 755 after/sakana /opt/two
+      - name: with invented answers
+        run: python3 try-fugu-max/run.py /opt/one /opt/two
+        env: { UPSTREAM: mock, RUNS: "1", ASKS: "1", AS_USER: tester }
+      - run: sudo rm -rf /home/tester/s01 /home/tester/s02
+      - name: with fugu-max
+        run: python3 try-fugu-max/run.py /opt/one /opt/two
+        env:
+          UPSTREAM: https://api.sakana.ai
+          REAL_KEY: ${{ secrets.SAKANA_API_KEY }}
+          LIMIT_USD: "0.25"
+          RUNS: "2"
+          AS_USER: tester
