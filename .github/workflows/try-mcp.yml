@@ -33,3 +33,11 @@ jobs:
       - name: with an invented choice of the tool
         run: python3 try-mcp/run_mcp.py "$SAKANA_BIN" /opt/sakana-mcp
         env: { UPSTREAM: mock, RUNS: "1", AS_USER: tester }
+      - name: with the real model
+        run: python3 try-mcp/run_mcp.py "$SAKANA_BIN" /opt/sakana-mcp
+        env:
+          UPSTREAM: https://api.sakana.ai
+          REAL_KEY: ${{ secrets.SAKANA_API_KEY }}
+          LIMIT_USD: "0.25"
+          RUNS: "2"
+          AS_USER: tester
