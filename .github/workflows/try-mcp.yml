@@ -1,0 +1,35 @@
+name: try mcp
+on:
+  push:
+    branches: [try-mcp]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ukirose/sakana-mcp-adapter
+          ref: 3f8f77e
+          path: adapter
+      - name: Build the adapter
+        working-directory: adapter
+        run: |
+          cargo build --locked --release -p module --target wasm32-wasip2
+          cargo build --locked --release -p cli
+          sudo install -m 755 target/release/sakana-mcp /opt/sakana-mcp
+      - name: Verify and unpack Sakana Code 0.2.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://dl.code.sakana.ai/cli/v1/linux-x86_64/0.2.1/sakana.tar.gz -o sakana.tar.gz
+          echo "81030d453a9dd7eb00b7a737b54956590f1e2a50a4e591c8fc0696ae8d42e621  sakana.tar.gz" | shasum -a 256 -c -
+          mkdir sakana && tar -xzf sakana.tar.gz -C sakana
+          sudo cp -r sakana /opt/sakana && sudo chmod -R a+rX /opt/sakana
+          sudo useradd --create-home tester
+          echo "SAKANA_BIN=$(find /opt/sakana -type f -name sakana)" >> "$GITHUB_ENV"
+      - name: with an invented choice of the tool
+        run: python3 try-mcp/run_mcp.py "$SAKANA_BIN" /opt/sakana-mcp
+        env: { UPSTREAM: mock, RUNS: "1", AS_USER: tester }
